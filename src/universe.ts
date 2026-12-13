@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import type {Episode} from './director.ts';
 export const WORDS=['Brume','Cristal','Racine','Ressac','Éclat','Spirale','Mémoire','Souffle','Seuil','Suspension','Constellation','Dérive'] as const;
 export type Word=typeof WORDS[number];
 export type Layer={kind:'delay'|'freeze'|'grain'|'octave'|'reverse'|'tremolo';voice:number;bank:number;octave:number;delay:number;interval:number;repeats:number;duration:number;decay:number;amount:number;pan:number};
 export type DNA={tags:Word[];seed:number;space:number;layers:Layer[];colors:number[];morph:number[];tempo:number};
 export type Gesture={t:number;n:number;v:number};
-export type Frame={t:number;energy:number;pitch:number;density:number;echo:number};
+export type Frame={t:number;energy:number;pitch:number;density:number;echo:number;scene?:number;scenePower?:number};
 export type Odyssey={title:string;paragraphs:string[]};
-export type Crossing={id:string;dna:DNA;seconds:number;date:string;story:Odyssey;frames:Frame[];gestures:Gesture[];audio?:Blob;audioInfo?:string};
+export type Crossing={id:string;dna:DNA;seconds:number;date:string;story:Odyssey;frames:Frame[];gestures:Gesture[];audio?:Blob;audioInfo?:string;episodes?:Episode[]};
 const layer=(kind:Layer['kind'],p:Partial<Layer>={}):Layer=>({kind,voice:0,bank:0,octave:0,delay:350,interval:450,repeats:3,duration:350,decay:.28,amount:.85,pan:64,...p});
 const genes:Record<Word,{color:number;shape:number;space:number;motif:string;layer:Layer}>={
  Brume:{color:0x9ab8d2,shape:0,space:95,motif:'la brume',layer:layer('delay',{delay:480,interval:520,repeats:4,amount:.82})},
@@ -36,7 +37,7 @@ export function dramaturgy(p:number,density:number,tempo=1){
  p=clamp(p);const rise=clamp(p/.18),fall=clamp((1-p)/.19);
  return clamp((.38+.48*rise)*fall*(1-.18*clamp(density))+.07*Math.sin(p*15*tempo)*fall,0,1);
 }
-export function narrate(dna:DNA,gestures:Gesture[],seconds:number):Odyssey{
+export function narrate(dna:DNA,gestures:Gesture[],seconds:number,encounters:{t:number;text:string}[]=[]):Odyssey{
  const r=rng(dna.seed^Math.floor(seconds*1000)^gestures.length),pick=(a:string[])=>a[Math.floor(r()*a.length)];
  const motifs=dna.tags.map(t=>genes[t].motif),a=motifs[0],b=motifs[1]||a,c=motifs[2]||b;
  if(!gestures.length)return {title:pick(['La forme du silence','Un espace encore ouvert','Le seuil immobile']),paragraphs:['Aucune note n’a traversé cet espace. '+pick(['Les formes sont restées en suspens.','Les lumières ont poursuivi leur lente dérive.']), 'Entre '+a+' et '+b+', un univers est demeuré disponible.']};
@@ -52,7 +53,7 @@ export function narrate(dna:DNA,gestures:Gesture[],seconds:number):Odyssey{
  if(second>first*1.6&&second>6)events.push({t:mid,text:'Dans la seconde moitié, les gestes se sont rapprochés, comme les points d’une constellation.'});
  else if(first>second*1.6&&first>6)events.push({t:mid,text:'Peu à peu, les notes se sont espacées, laissant leurs traces flotter.'});
  const stem=gap>5?pick(['Les silences','Le seuil']):hi-lo>=24?pick(['L’autre rive','L’horizon']):returned?pick(['La mémoire','Le retour']):pick(['Les chemins','La lumière']);const title=stem+' '+(c.startsWith('les ')?'des '+c.slice(4):c.startsWith('le ')?'du '+c.slice(3):'de '+c);
- return {title,paragraphs:[pick(['Les premières notes ont effleuré '+a+'.','Un premier geste a mis en mouvement '+a+'.'])+' '+(avg<65?'Les attaques étaient plutôt douces.':'Leurs accents ont donné du relief à la matière.'),...events.sort((x,y)=>x.t-y.t).slice(0,3).map(e=>e.text),'Au terme de la traversée, '+b+' et '+c+' se sont rencontrés. '+pick(['Il reste une forme que l’on peut garder, ou laisser s’éloigner.','Les dernières traces se déposent sans appeler de conclusion.'])]};
+ return {title,paragraphs:[pick(['Les premières notes ont effleuré '+a+'.','Un premier geste a mis en mouvement '+a+'.'])+' '+(avg<65?'Les attaques étaient plutôt douces.':'Leurs accents ont donné du relief à la matière.'),...[...events.slice(0,2),...encounters.filter((_,i)=>i===0||i===Math.floor(encounters.length/2)||i===encounters.length-1)].sort((x,y)=>x.t-y.t).map(e=>e.text),'Au terme de la traversée, '+b+' et '+c+' se sont rencontrés. '+pick(['Il reste une forme que l’on peut garder, ou laisser s’éloigner.','Les dernières traces se déposent sans appeler de conclusion.'])]};
 }
 export class Orb{
  renderer:THREE.WebGLRenderer;scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(42,1,.1,100);group=new THREE.Group();
@@ -67,17 +68,29 @@ export class Orb{
  }
  size(w:number,h:number,ratio=1){this.renderer.setPixelRatio(ratio);this.renderer.setSize(Math.max(1,w),Math.max(1,h),false);this.camera.aspect=w/Math.max(1,h);this.camera.updateProjectionMatrix();}
  draw(time:number,frame:Frame,progress:number){
-  const t=this.reduced?0:time*this.dna.tempo,e=this.reduced?0:clamp(frame.energy),pitch=clamp(frame.pitch),echo=clamp(frame.echo),p=clamp(progress),birth=.82+.18*clamp(p/.12),fade=1-.18*clamp((p-.85)/.15);
+  const t=this.reduced?0:time*this.dna.tempo,e=this.reduced?0:clamp(frame.energy),pitch=clamp(frame.pitch),echo=clamp(frame.echo),p=clamp(progress),birth=.82+.18*clamp(p/.12),fade=1-.18*clamp((p-.85)/.15),scene=frame.scene||0,q=this.reduced?0:clamp(frame.scenePower||0);
   for(let i=0;i<this.base.length;i+=3){let x=this.base[i],y=this.base[i+1],z=this.base[i+2];const m=this.dna.morph[(i/3)%this.dna.morph.length],a=t*.45+y*2+z;
    const wave=.10*Math.sin(a+x*3)+e*.14*Math.sin(t*1.4+y*4)+clamp(frame.density)*.045*Math.sin(x*5+z*4+t),scale=(1+wave+echo*.055)*birth*fade;
    if(m===1){const rot=.4*y*Math.sin(t*.3)+e*.25*y;[x,z]=[x*Math.cos(rot)-z*Math.sin(rot),x*Math.sin(rot)+z*Math.cos(rot)];}
    else if(m===2){y+=.19*Math.sin(x*2+t*.65);z+=.10*Math.cos(y*3+t);}
    else if(m===3){x*=1+.065*Math.sin(i*.17+t);z*=1+.065*Math.sin(i*.13-t);}
    else {x+=.09*Math.sin(z*3+t);y+=.09*Math.cos(x*3+t*.8);}
-   this.pos[i]=x*scale;this.pos[i+1]=y*scale*(.90+.18*pitch);this.pos[i+2]=z*scale;
+   // Every encounter has its own spatial gesture; q eases into and out of it.
+   let X=x,Y=y,Z=z;
+   switch(scene){
+    case 1:Y=y*(1+q*.5);X=x+q*.22*Math.sin(y*5+t);break;
+    case 2:{const a=q*.7*Math.sin(y*2+t*.25);X=x*Math.cos(a)-z*Math.sin(a);Z=x*Math.sin(a)+z*Math.cos(a);break;}
+    case 3:Y=y*(1-q*.48)+q*.32*Math.sin(x*3+t*.8);X=x*(1+q*.25);Z=z*(1+q*.25);break;
+    case 4:{const burst=1+q*.5*(.5+.5*Math.sin(i*.72+t*.45));X=x*burst;Y=y*burst;Z=z*burst;break;}
+    case 5:X=x+q*.46*Math.sign(x)*Math.sin(y*2+t*.45);Y=y+q*.22*Math.sin(z*3);break;
+    case 6:{const pulse=1+q*.14*Math.sin(t*2.7+y*2);X=x*pulse;Y=y*pulse;Z=z*pulse;break;}
+    case 7:X=x*(1-q*.38);Y=y*(1-q*.38);Z=z*(1-q*.38);break;
+    case 8:X=x*(1-q*.22);Y=y*(1+q*.27);Z=z*(1-q*.22);break;
+   }
+   this.pos[i]=X*scale;this.pos[i+1]=Y*scale*(.90+.18*pitch);this.pos[i+2]=Z*scale;
   }
-  this.geo.attributes.position.needsUpdate=true;this.group.rotation.y=t*.13;this.group.rotation.x=.14*Math.sin(t*.21);this.material.opacity=.65+e*.22;
-  this.lines.forEach((l,i)=>{l.scale.setScalar(birth*fade*(1+echo*.12));l.rotation.z=t*.1*(i+1);(l.material as THREE.LineBasicMaterial).opacity=.06+echo*.13;});
+  this.geo.attributes.position.needsUpdate=true;this.group.rotation.y=t*.13;this.group.rotation.x=.14*Math.sin(t*.21);this.material.opacity=scene===7?(.65+e*.22)*(1-.55*q):.65+e*.22;this.material.size=.026*(1+(scene===4?.65:scene===7?-.4:.16)*q);
+  this.lines.forEach((l,i)=>{l.scale.setScalar(birth*fade*(1+echo*.12));l.rotation.z=t*.1*(i+1);(l.material as THREE.LineBasicMaterial).opacity=(.06+echo*.13)*(scene===7?1-.8*q:1+q*.6);});
   this.renderer.render(this.scene,this.camera);
  }
  dispose(){this.geo.dispose();this.material.dispose();for(const l of this.lines){l.geometry.dispose();(l.material as THREE.Material).dispose();}this.renderer.dispose();}
