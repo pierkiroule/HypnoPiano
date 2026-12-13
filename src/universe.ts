@@ -51,7 +51,7 @@ export function narrate(dna:DNA,gestures:Gesture[],seconds:number):Odyssey{
  const mid=seconds/2,first=gestures.filter(g=>g.t<mid).length,second=gestures.length-first;
  if(second>first*1.6&&second>6)events.push({t:mid,text:'Dans la seconde moitié, les gestes se sont rapprochés, comme les points d’une constellation.'});
  else if(first>second*1.6&&first>6)events.push({t:mid,text:'Peu à peu, les notes se sont espacées, laissant leurs traces flotter.'});
- const title=(gap>5?pick(['Les silences de','Le seuil de']):hi-lo>=24?pick(['L’autre rive de','L’horizon de']):returned?pick(['La mémoire de','Le retour de']):pick(['Les chemins de','La lumière de']))+' '+c;
+ const stem=gap>5?pick(['Les silences','Le seuil']):hi-lo>=24?pick(['L’autre rive','L’horizon']):returned?pick(['La mémoire','Le retour']):pick(['Les chemins','La lumière']);const title=stem+' '+(c.startsWith('les ')?'des '+c.slice(4):c.startsWith('le ')?'du '+c.slice(3):'de '+c);
  return {title,paragraphs:[pick(['Les premières notes ont effleuré '+a+'.','Un premier geste a mis en mouvement '+a+'.'])+' '+(avg<65?'Les attaques étaient plutôt douces.':'Leurs accents ont donné du relief à la matière.'),...events.sort((x,y)=>x.t-y.t).slice(0,3).map(e=>e.text),'Au terme de la traversée, '+b+' et '+c+' se sont rencontrés. '+pick(['Il reste une forme que l’on peut garder, ou laisser s’éloigner.','Les dernières traces se déposent sans appeler de conclusion.'])]};
 }
 export class Orb{
@@ -69,7 +69,7 @@ export class Orb{
  draw(time:number,frame:Frame,progress:number){
   const t=this.reduced?0:time*this.dna.tempo,e=this.reduced?0:clamp(frame.energy),pitch=clamp(frame.pitch),echo=clamp(frame.echo),p=clamp(progress),birth=.82+.18*clamp(p/.12),fade=1-.18*clamp((p-.85)/.15);
   for(let i=0;i<this.base.length;i+=3){let x=this.base[i],y=this.base[i+1],z=this.base[i+2];const m=this.dna.morph[(i/3)%this.dna.morph.length],a=t*.45+y*2+z;
-   const wave=.10*Math.sin(a+x*3)+e*.14*Math.sin(t*1.4+y*4),scale=(1+wave+echo*.055)*birth*fade;
+   const wave=.10*Math.sin(a+x*3)+e*.14*Math.sin(t*1.4+y*4)+clamp(frame.density)*.045*Math.sin(x*5+z*4+t),scale=(1+wave+echo*.055)*birth*fade;
    if(m===1){const rot=.4*y*Math.sin(t*.3)+e*.25*y;[x,z]=[x*Math.cos(rot)-z*Math.sin(rot),x*Math.sin(rot)+z*Math.cos(rot)];}
    else if(m===2){y+=.19*Math.sin(x*2+t*.65);z+=.10*Math.cos(y*3+t);}
    else if(m===3){x*=1+.065*Math.sin(i*.17+t);z*=1+.065*Math.sin(i*.13-t);}
