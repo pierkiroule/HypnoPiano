@@ -29,12 +29,13 @@ export class Director{
   this.seconds=seconds;this.dna=dna;this.random=rng(dna.seed^sessionSeed);
   const count=bound(Math.round(seconds/23)+2,4,13);
   // Irregular windows, separated enough to hear the musical change.
-  this.slots=Array.from({length:count},(_,i)=>i===count-1?seconds*.86:(.10+i*.69/(count-2)+(this.random()-.5)*.045)*seconds);
+  this.slots=Array.from({length:count},(_,i)=>i===count-1?seconds*.86:(.10+i*.59/(count-2)+(this.random()-.5)*.045)*seconds);
  }
  tick(t:number,notes:Gesture[]):Episode|null{
   if(this.current&&t>=this.current.end)this.current=null;
   if(this.index>=this.slots.length||!notes.length||t>=this.seconds-3)return null;
   const target=this.slots[this.index],final=this.index===this.slots.length-1;
+  if(this.current&&t<this.current.end&&!final)return null;
   if(t<target)return null;
   const last=notes.at(-1)!,silence=t-last.t,recent=notes.filter(n=>n.t>=t-3);
   const sparse=silence>.9,dense=recent.length>=10;
