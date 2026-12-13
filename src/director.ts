@@ -35,7 +35,7 @@ export class Director{
   if(this.current&&t>=this.current.end)this.current=null;
   if(this.index>=this.slots.length||!notes.length||t>=this.seconds-3)return null;
   const target=this.slots[this.index],final=this.index===this.slots.length-1;
-  if(this.current&&t<this.current.end&&!final)return null;
+  if(this.current&&t<this.current.end)return null;
   if(t<target)return null;
   const last=notes.at(-1)!,silence=t-last.t,recent=notes.filter(n=>n.t>=t-3);
   const sparse=silence>.9,dense=recent.length>=10;
@@ -58,7 +58,8 @@ export class Director{
   const pool=kind==='retour'?notes.slice(0,Math.min(notes.length,8)):kind==='memoire'&&earlier.length?earlier.slice(Math.max(0,earlier.length-12)):notes.slice(-10);
   let phrase=pool.slice(-4);
   if(pool.length>4&&kind==='memoire'){const i=Math.floor(this.random()*(pool.length-3));phrase=pool.slice(i,i+4);}
-  const end=Math.min(this.seconds-.7,t+(kind==='eclipse'?Math.min(7,this.seconds*.10):Math.min(13,this.seconds*.17)));
+  const next=this.slots[this.index+1]??this.seconds-.5;
+  const end=Math.min(this.seconds-.7,Math.max(t+1,next-.2),t+(kind==='eclipse'?Math.min(7,this.seconds*.10):Math.min(13,this.seconds*.17)));
   const ep:Episode={kind,t,end,cause:sparse?'silence':dense?'densite':'seuil',phrase:phrase.map(n=>({...n})),character:this.random()};
   this.index++;this.current=ep;this.lastResponse=t;this.events.push(ep);return ep;
  }
