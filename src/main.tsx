@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {getPianoMidiAccess,chooseMidiPort} from './pianoProfile';
 import {WORDS,generate,newSeed,dramaturgy,narrate,Orb,still,clamp,type Word,type DNA,type Crossing,type Frame,type Gesture} from './universe';
 import {Recorder,audioInputs,loadCrossings,storeCrossing,removeCrossing,download,slug,exportUniverse,exportFilm,exportMp3} from './media';
+import {Director,SCENES,eventNotes,type Episode,type ResponseNote} from './director';
 import './style.css';
 const TEST:Pick<DNA,'space'|'layers'>={space:72,layers:[{kind:'delay',voice:0,bank:0,octave:0,delay:420,interval:420,repeats:4,duration:280,decay:.18,amount:1,pan:64}]};
 class JourneyMidi{
@@ -18,11 +19,14 @@ class JourneyMidi{
  isReturned(d:Uint8Array){const t=this.recent.get(Array.from(d).join(','));return t!==undefined&&performance.now()-t<300;}
  send(d:number[]){try{if(this.port?.state!=='connected'){this.onSendError?.();return;}if((d[0]&240)===144||(d[0]&240)===128){const now=performance.now();for(const [key,t] of this.recent)if(now-t>=300)this.recent.delete(key);this.recent.set(d.join(','),now);}this.port.send(d);this.onMessage?.(d);if((d[0]&240)===144&&d[2]>0)this.onNoteSent?.();}catch{this.onSendError?.();}}
  start(port:MIDIOutput|null,profile:Pick<DNA,'space'|'layers'>,base=1,test=false){this.stop();this.channels=[base,(base+1)%16];this.port=port;if(!port||port.state!=='connected')return false;
-  this.profile=profile;this.test=test;this.active=true;const j=profile,yamaha=/yamaha|clavinova|clp/i.test((port.name||'')+' '+(port.manufacturer||''));
+  this.profile=profile;this.test=test;this.active=true;this.expression=-1;const j=profile,yamaha=/yamaha|clavinova|clp/i.test((port.name||'')+' '+(port.manufacturer||''));
   j.layers.forEach((m,i)=>{const c=this.channels[i];this.send([176+c,0,yamaha?108:0]);this.send([176+c,32,yamaha?m.bank:0]);this.send([192+c,m.voice]);this.send([176+c,7,100]);this.send([176+c,10,m.pan]);this.send([176+c,91,j.space]);this.send([176+c,64,0]);});
   this.setMix(.72);return true;
  }
- setMix(x:number){this.mix=Math.max(0,Math.min(1,x));for(const c of this.channels)this.send([176+c,11,Math.round(127*Math.sin(this.mix*Math.PI/2))]);}
+ setMix(x:number){this.mix=Math.max(0,Math.min(1,x));const v=Math.round(127*Math.sin(this.mix*Math.PI/2));if(v===this.expression)return;this.expression=v;for(const c of this.channels)this.send([176+c,11,v]);}
+ expression=-1;
+ playResponses(notes:ResponseNote[]){for(const n of notes)this.grain(this.channels[n.lane],n.n,n.v,n.delay,n.len);}
+ enter(ep:Episode){const port=this.port,base=this.channels[0];if(!port)return;const scene=SCENES[ep.kind];const profile={space:scene.space,layers:scene.voices.map((voice,i)=>({...TEST.layers[0],voice,pan:i===0?48:80}))};if(!this.start(port,profile,base))return;this.setMix(ep.kind==='eclipse'?0:.94);this.playResponses(eventNotes(ep));}
  later(fn:()=>void,ms:number){if(this.timers.size>=96)return;const t=setTimeout(()=>{this.timers.delete(t);if(this.active&&!document.hidden)fn();},Math.max(0,ms));this.timers.add(t);}
  grain(c:number,n:number,v:number,delay:number,len:number){if(n<21||n>108||v<1)return;this.later(()=>{if(this.port?.state!=='connected')return;const key=c*128+n;const old=this.notes.get(key);
   if(this.notes.size>=16&&!old)return;if(old){clearTimeout(old);this.timers.delete(old);this.send([128+c,n,0]);}
@@ -47,9 +51,9 @@ class JourneyMidi{
 }
 
 type MidiTrace={t:number;data:number[]};
-type Session={dna:DNA;seconds:number;start:number;gestures:Gesture[];frames:Frame[];midi:MidiTrace[];rec:Recorder|null;last:number;energy:number;pitch:number;density:number;echo:number};
+type Session={dna:DNA;seconds:number;start:number;gestures:Gesture[];frames:Frame[];midi:MidiTrace[];rec:Recorder|null;last:number;energy:number;pitch:number;density:number;echo:number;director:Director};
 type Phase='home'|'preparing'|'travel'|'finishing'|'result'|'gallery';
-type Entry=Crossing & {midi?:MidiTrace[]};
+type Entry=Crossing & {midi?:MidiTrace[];episodes?:Episode[]};
 function OrbView({dna,frame,progress,active=false}:{dna:DNA;frame:React.MutableRefObject<Frame>;progress:React.MutableRefObject<number>;active?:boolean}){
  const host=useRef<HTMLDivElement>(null),[fallback,setFallback]=useState(false);
  useEffect(()=>{const el=host.current!;let orb:Orb;try{orb=new Orb(dna);}catch{setFallback(true);return;}setFallback(false);orb.reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;el.appendChild(orb.renderer.domElement);
@@ -64,7 +68,7 @@ function midiFile(events:MidiTrace[]){
  data.push(0,255,47,0);const n=data.length;return new Blob([new Uint8Array([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255]),new Uint8Array(data)],{type:'audio/midi'});
 }
 function App(){
- const [phase,setPhase]=useState<Phase>('home'),[tags,setTags]=useState<Word[]>([]),[seed,setSeed]=useState(newSeed),[duration,setDuration]=useState(3),[elapsed,setElapsed]=useState(0),[result,setResult]=useState<Entry|null>(null),[gallery,setGallery]=useState<Entry[]>([]),[notice,setNotice]=useState(''),[saved,setSaved]=useState(false),[busySave,setBusySave]=useState(false);
+ const [phase,setPhase]=useState<Phase>('home'),[tags,setTags]=useState<Word[]>([]),[seed,setSeed]=useState(newSeed),[duration,setDuration]=useState(3),[elapsed,setElapsed]=useState(0),[encounter,setEncounter]=useState(''),[result,setResult]=useState<Entry|null>(null),[gallery,setGallery]=useState<Entry[]>([]),[notice,setNotice]=useState(''),[saved,setSaved]=useState(false),[busySave,setBusySave]=useState(false);
  const preview=useMemo(()=>generate(tags,seed),[tags,seed]),dna=result&&(phase==='result')?result.dna:preview;
  const frame=useRef<Frame>({...still}),progress=useRef(0),session=useRef<Session|null>(null),preparing=useRef<Recorder|null>(null),launch=useRef(0),running=useRef(false),timer=useRef<number>(0),phaseRef=useRef<Phase>('home');
  const fx=useRef(new JourneyMidi()),access=useRef<MIDIAccess|null>(null),input=useRef<MIDIInput|null>(null),output=useRef<MIDIOutput|null>(null),token=useRef(0),connecting=useRef(false);
@@ -77,8 +81,8 @@ function App(){
   if(note){setLastMidi('Canal '+((d[0]&15)+1)+' · note '+d[1]+' · vélocité '+d[2]);setMidiCount(x=>x+1);if(testActive.current)setTestReceived(x=>x+1);}
   if(testActive.current){fx.current.input(d);if(note)frame.current={...frame.current,energy:.9,pitch:d[1]/127};return;}
   const s=session.current;if(!running.current||!s)return;const t=(performance.now()-s.start)/1000;
-  if(s.midi.length<100000)s.midi.push({t,data:Array.from(d)});fx.current.input(d);
-  if(note){if(s.gestures.length<30000)s.gestures.push({t,n:d[1],v:d[2]});s.last=t;s.energy=clamp(s.energy+.18+d[2]/250);s.pitch=s.pitch*.7+d[1]/127*.3;}
+  if(s.midi.length<100000)s.midi.push({t,data:Array.from(d)});
+  if(note){if(s.gestures.length<30000)s.gestures.push({t,n:d[1],v:d[2]});s.last=t;s.energy=clamp(s.energy+.18+d[2]/250);s.pitch=s.pitch*.7+d[1]/127*.3;fx.current.playResponses(s.director.react(t,d[1],d[2]));}
  }
  async function releasePorts(){
  const i=input.current,o=output.current;input.current=null;output.current=null;
@@ -118,12 +122,20 @@ function listPorts(a:MIDIAccess){const inputs=[...a.inputs.values()].filter(p=>p
   try{
    if(record){rec=new Recorder();preparing.current=rec;rec.onLost=()=>{setNotice('Entrée audio déconnectée. Traversée arrêtée.');if(running.current)void finish(true);else cancelPrepare();};await rec.start(audioId);}
    if(k!==launch.current){rec?.abort();return;}preparing.current=null;
-   const s:Session={dna:preview,seconds:duration*60,start:performance.now(),gestures:[],frames:[{...still}],midi:[],rec,last:0,energy:0,pitch:.5,density:0,echo:0};
+   const s:Session={dna:preview,seconds:duration*60,start:performance.now(),gestures:[],frames:[{...still}],midi:[],rec,last:0,energy:0,pitch:.5,density:0,echo:0,director:new Director(preview,duration*60,newSeed())};
    session.current=s;fx.current.onMessage=d=>{if(session.current===s&&s.midi.length<100000)s.midi.push({t:Math.max(0,(performance.now()-s.start)/1000),data:[...d]});};fx.current.onNoteSent=()=>{s.echo=clamp(s.echo+.18);};fx.current.onSendError=()=>setNotice('La sortie MIDI est indisponible.');
-   if(!fx.current.start(output.current,s.dna,outChannel-1))throw Error('Sortie MIDI indisponible.');running.current=true;setElapsed(0);frame.current={...still};progress.current=0;go('travel');
+   if(!fx.current.start(output.current,s.dna,outChannel-1))throw Error('Sortie MIDI indisponible.');fx.current.setMix(0);running.current=true;setElapsed(0);setEncounter('');frame.current={...still};progress.current=0;go('travel');
    timer.current=window.setInterval(()=>{if(!running.current||session.current!==s)return;const t=(performance.now()-s.start)/1000,p=clamp(t/s.seconds);s.energy*=.87;s.echo*=.84;
     let recent=0;for(let i=s.gestures.length-1;i>=0&&s.gestures[i].t>t-2;i--)recent++;s.density=clamp(recent/20);
-    const f={t,energy:Math.max(s.energy,s.rec?.level()??0),pitch:s.pitch,density:s.density,echo:s.echo};frame.current=f;progress.current=p;s.frames.push(f);fx.current.setMix(dramaturgy(p,s.density,s.dna.tempo));setElapsed(Math.min(s.seconds,Math.floor(t)));
+    const ep=s.director.tick(t,s.gestures);
+    if(ep){fx.current.enter(ep);setEncounter(SCENES[ep.kind].label);}
+    const active=s.director.current,age=active?t-active.t:0,remain=active?active.end-t:0;
+    const intensity=active?Math.min(1,age/.8,remain/1.2):0;
+    if(!active)setEncounter('');
+    const f={t,energy:Math.max(s.energy,s.rec?.level()??0),pitch:s.pitch,density:s.density,echo:s.echo,scene:active?SCENES[active.kind].shape:0,scenePower:Math.max(0,intensity)};
+    frame.current=f;progress.current=p;s.frames.push(f);
+    fx.current.setMix(active&&active.kind!=='eclipse'?(.72+.24*intensity)*Math.min(1,Math.max(0,(s.seconds-t)/3)):0);
+    setElapsed(Math.min(s.seconds,Math.floor(t)));
     if(t>=s.seconds)void finish(true);
    },100);
   }catch(e){rec?.abort();preparing.current=null;session.current=null;stopTest();if(k===launch.current){setNotice(String(e));go('home');}}
@@ -133,7 +145,7 @@ function listPorts(a:MIDIAccess){const inputs=[...a.inputs.values()].filter(p=>p
   const seconds=Math.min(s.seconds,Math.max(0,(performance.now()-s.start)/1000));fx.current.stop();fx.current.onMessage=undefined;fx.current.onNoteSent=undefined;fx.current.onSendError=undefined;session.current=null;
   if(!keep){s.rec?.abort();go('home');return;}go('finishing');let audio:Blob|undefined,audioInfo:string|undefined;
   try{const a=await s.rec?.finish();if(a){audio=a.blob;audioInfo=a.info;}}catch(e){setNotice('Audio non conservé : '+String(e));}
-  const entry:Entry={id:crypto.randomUUID(),dna:s.dna,seconds,date:new Date().toISOString(),story:narrate(s.dna,s.gestures,seconds),frames:s.frames,gestures:s.gestures,midi:s.midi,audio,audioInfo};setResult(entry);setSaved(false);go('result');
+  const entry:Entry={id:crypto.randomUUID(),dna:s.dna,seconds,date:new Date().toISOString(),story:narrate(s.dna,s.gestures,seconds,s.director.events.filter(e=>e.t<=seconds).map(e=>({t:e.t,text:SCENES[e.kind].description}))),episodes:s.director.events,frames:s.frames,gestures:s.gestures,midi:s.midi,audio,audioInfo};setResult(entry);setSaved(false);go('result');
  }
  useEffect(()=>{loadCrossings().then(x=>setGallery(x)).catch(()=>setNotice('Galerie locale indisponible.'));const hide=()=>{if(document.hidden){stopTest();if(running.current)void finish(true);if(phaseRef.current==='preparing')cancelPrepare();videoAbort.current?.abort();}};const unload=()=>{launch.current++;clearInterval(timer.current);fx.current.stop();preparing.current?.abort();session.current?.rec?.abort();videoAbort.current?.abort();if(access.current)access.current.onstatechange=null;void releasePorts();};const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){if(testActive.current)stopTest();if(running.current)void finish(true);if(phaseRef.current==='preparing')cancelPrepare();}};
   document.addEventListener('visibilitychange',hide);window.addEventListener('pagehide',unload);window.addEventListener('keydown',key);return()=>{unload();token.current++;if(access.current)access.current.onstatechange=null;void releasePorts();document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',unload);window.removeEventListener('keydown',key);};
@@ -159,18 +171,18 @@ function listPorts(a:MIDIAccess){const inputs=[...a.inputs.values()].filter(p=>p
   <p className="quiet">Sans voix. Sans partition. Sans performance.</p>
  </section>}
  {phase==='preparing'&&<section className="screen centered"><h1>Naissance…</h1><p>Préparation du piano et de la capture.</p><button onClick={cancelPrepare}>Annuler</button></section>}
- {phase==='travel'&&<><OrbView dna={session.current!.dna} frame={frame} progress={progress} active/><div className="travel-top"><small>{session.current?.dna.tags.join(' · ')}</small><button className="text-button" onClick={()=>void finish(true)}>Terminer</button></div><div className="travel-bottom"><small>{durationText(elapsed)} / {durationText(session.current?.seconds||duration*60)} {record?' · REC':''}</small><progress max={session.current?.seconds||duration*60} value={elapsed}/><p>Improvise. Écoute. Laisse venir.</p></div></>}
+ {phase==='travel'&&<><OrbView dna={session.current!.dna} frame={frame} progress={progress} active/><div className="travel-top"><small>{session.current?.dna.tags.join(' · ')}</small><button className="text-button" onClick={()=>void finish(true)}>Terminer</button></div><div className="travel-bottom"><small>{durationText(elapsed)} / {durationText(session.current?.seconds||duration*60)} {record?' · REC':''}</small><progress max={session.current?.seconds||duration*60} value={elapsed}/><p aria-live="off" style={{minHeight:'1.6em',opacity:encounter?.85:.45}}>{encounter||'Improvise. Écoute. Laisse venir.'}</p></div></>}
  {phase==='finishing'&&<section className="screen centered"><h1>Les dernières résonances…</h1><p>Composition de ton odyssée et préparation de l’enregistrement.</p></section>}
  {phase==='result'&&result&&<section className="screen result"><p className="eyebrow">Ton univers s’est révélé</p><OrbView dna={dna} frame={frame} progress={progress}/><h1 className="revealed">{result.story.title}</h1><small>{result.dna.tags.join(' · ')} · {durationText(result.seconds)}</small><div className="story">{result.story.paragraphs.map((p,i)=><p key={i}>{p}</p>)}</div>
  {result.audio&&<><AudioPlayer blob={result.audio}/><small>{result.audioInfo}</small></>}
  <button className="primary" disabled={saved||busySave||videoProgress!==null} onClick={()=>void save()}>{saved?'Univers conservé':busySave?'Conservation…':'Conserver cet univers'}</button>
  <div className="export-row">{result.audio&&<button disabled={videoProgress!==null} onClick={()=>download(result.audio!,slug(result.story.title)+'.wav')}>WAV 24 bits</button>}{result.audio&&<button disabled={videoProgress!==null} onClick={()=>void mp3()}>MP3 320 kbps</button>}{result.audio&&<button disabled={videoProgress!==null} onClick={()=>void film()}>Film MP4 / WebM</button>}{!!result.midi?.length&&<button onClick={()=>download(midiFile(result.midi!),slug(result.story.title)+'.mid')}>MIDI</button>}<button onClick={()=>exportUniverse(result)}>Univers .hypno</button></div>
  {videoProgress!==null&&<div className="settings">{exportKind==='video'&&<canvas ref={videoCanvas} className="film-preview"/>}<progress max={1} value={videoProgress}/><small>{exportKind==='video'?'Rendu du film en temps réel':'Encodage MP3 local'} · {Math.round(videoProgress*100)} %</small><button onClick={()=>videoAbort.current?.abort()}>Annuler le rendu</button></div>}
- <button disabled={videoProgress!==null||busySave} className="text-button" onClick={()=>revisit(result)}>Revisiter cet univers</button><button disabled={videoProgress!==null||busySave} className="text-button" onClick={home}>{saved?'Nouvelle traversée':'Laisser se dissoudre'}</button><small>Une évocation poétique, sans diagnostic ni interprétation de la personnalité.</small>
+ <button disabled={videoProgress!==null||busySave} className="text-button" onClick={()=>revisit(result)}>Revisiter cet univers</button><button disabled={videoProgress!==null||busySave} className="text-button" onClick={home}>{saved?'Nouvelle traversée':'Laisser se dissoudre'}</button>{Boolean(result.episodes?.length)&&<details><summary>Les rencontres de ta traversée · {result.episodes?.length}</summary><div className="settings">{result.episodes?.map((e,i)=><small key={i}>{durationText(e.t)} · {SCENES[e.kind].label}</small>)}</div></details>}<small>Une évocation poétique, sans diagnostic ni interprétation de la personnalité.</small>
  </section>}
  {phase==='gallery'&&<section className="screen gallery"><header><span>Ma constellation</span><button className="text-button" onClick={home}>Retour</button></header><h1>Les univers conservés</h1>{!gallery.length&&<p>Les univers que tu choisiras de garder apparaîtront ici.</p>}{gallery.map(c=><article key={c.id} className="universe-card"><div className="mini-orb" style={{background:'radial-gradient(circle at 35% 35%,#fff8, #'+c.dna.colors[0].toString(16).padStart(6,'0')+'66 35%,#080b13 70%)'}}/><div><strong>{c.story.title}</strong><small>{c.dna.tags.join(' · ')} · {durationText(c.seconds)}</small><div className="export-row"><button onClick={()=>{setResult(c);setSaved(true);go('result');}}>Ouvrir</button><button onClick={()=>revisit(c)}>Revisiter</button><button className="text-button" onClick={()=>{if(window.confirm('Retirer cet univers de ta constellation ?'))void remove(c.id);}}>Retirer</button></div></div></article>)}</section>}
  {notice&&<p className="notice" role="status">{notice}</p>}
- {phase!=='travel'&&<footer>HypnoPiano •° · V0.2.1 · Local, sans LLM · <a href="./licenses/">Licences</a></footer>}
+ {phase!=='travel'&&<footer>HypnoPiano •° · V0.3 · Local, sans LLM · <a href="./licenses/">Licences</a></footer>}
  </main>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);
