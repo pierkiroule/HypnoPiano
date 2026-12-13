@@ -82,3 +82,31 @@ export async function exportFilm(c:Crossing,canvas:HTMLCanvasElement,onProgress:
   if(signal.aborted)throw Error('Export annulé.');if(!result.size)throw Error('Vidéo vide.');download(result,slug(c.story.title)+(result.type.includes('mp4')?'.mp4':'.webm'));return result.type.includes('mp4')?'MP4':'WebM';
  }finally{cancelAnimationFrame(raf);if(rec&&rec.state!=='inactive')rec.stop();try{src?.stop();}catch{}stream?.getTracks().forEach(t=>t.stop());orb?.dispose();await ctx.close().catch(()=>{});}
 }
+
+
+/** Local 320 kbps stereo export, encoded in a separate worker. */
+export async function exportMp3(c:Crossing,onProgress:(p:number)=>void,signal:AbortSignal){
+ if(!c.audio)throw Error('Aucun audio à exporter.');
+ const worker=new Worker(new URL('./mp3.worker.ts',import.meta.url),{type:'module'});
+ const ask=(message:any,transfer:Transferable[]=[])=>new Promise<any>((ok,fail)=>{
+  const abort=()=>{clear();fail(Error('Export annulé.'));};
+  const clear=()=>{worker.onmessage=null;worker.onerror=null;signal.removeEventListener('abort',abort);};
+  if(signal.aborted){fail(Error('Export annulé.'));return;}
+  signal.addEventListener('abort',abort,{once:true});
+  worker.onerror=e=>{clear();fail(Error(e.message||'Encodeur MP3 indisponible.'));};
+  worker.onmessage=e=>{clear();if(e.data.error)fail(Error(e.data.error));else ok(e.data);};
+  worker.postMessage(message,transfer);
+ });
+ try{
+  const header=new DataView(await c.audio.slice(0,44).arrayBuffer()),rate=header.getUint32(24,true),length=header.getUint32(40,true);
+  if(header.getUint16(22,true)!==2||header.getUint16(34,true)!==24||length+44>c.audio.size)throw Error('WAV stéréo 24 bits attendu.');
+  await ask({type:'init',rate});const block=65536*6;
+  for(let offset=0;offset<length;offset+=block){
+   const b=new Uint8Array(await c.audio.slice(44+offset,44+Math.min(length,offset+block)).arrayBuffer()),n=Math.floor(b.length/6),l=new Float32Array(n),r=new Float32Array(n);
+   const get=(i:number)=>((b[i]|b[i+1]<<8|b[i+2]<<16)<<8>>8)/8388608;
+   for(let i=0;i<n;i++){l[i]=get(i*6);r[i]=get(i*6+3);}
+   await ask({type:'block',channels:[l,r]},[l.buffer,r.buffer]);onProgress(Math.min(1,(offset+b.length)/length));
+  }
+  const res=await ask({type:'end'});if(!res.blob?.size)throw Error('MP3 vide.');download(res.blob,slug(c.story.title)+'.mp3');
+ }finally{worker.terminate();}
+}
